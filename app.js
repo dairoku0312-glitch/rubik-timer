@@ -1,6 +1,6 @@
 import { ao5, formatTime } from './timer.js';
 import { generateScramble } from './scramble.js?v=20261123-1';
-import { InspectionTimer } from './inspection.js?v=20261126-1';
+import { InspectionTimer } from './inspection.js?v=20261123-2';
 import { keyForMode, loadRecords, saveRecords, loadMode, saveMode } from './recordStore.js?v=20261123-3';
 const $ = id => document.getElementById(id);
 // 通常ソルブは従来キー（移行なし）、クロス練習は別キーで完全分離
@@ -28,7 +28,6 @@ const recordDays = () => new Set(records.map(r => dateKey(new Date(r.date))));
 const dayRecords = () => records.filter(r => dateKey(new Date(r.date)) === selected);
 
 function save() {
-  store[mode] = records;
   storageOK = saveRecords(localStorage, keyForMode(mode), records);
   render();
 }
@@ -184,7 +183,7 @@ function pressStart() {
   if (event === 'solve-start') { beginSolve(); return; }
   if (event === 'holding') {
     $('status').innerHTML = '<i></i> KEEP HOLDING';
-    $('hint').textContent = 'そのまま1秒長押し…';
+    $('hint').textContent = 'そのまま長押し…';
     setPhaseUI(); ensurePhaseLoop();
   }
 }
@@ -211,6 +210,20 @@ function stopSolve() {
   resetIdleUI('SOLVE COMPLETE', '長押しで次の計測へ');
   $('announcement').textContent = `${formatTime(ms)}秒。記録しました。`;
 }
+// --- スクロール操作と長押しの切り分け ---
+// タイマーエリアは CSS で touch-action: pan-y にしてあり、縦スクロールは
+// ブラウザが引き継ぐ（その場合は pointercancel が飛ぶ）。
+// 横方向などブラウザが引き継がない動きは、押下位置からの移動量で判定し、
+// 長押し成立前に 10px を超えて動いたらスクロール意図として長押しを取り消す。
+const MOVE_CANCEL_PX = 10;
+let pressPoint = null;
+function cancelPendingHold() {
+  pressPoint = null;
+  if (machine.state !== 'holding') return;
+  machine.cancel();
+  cancelAnimationFrame(phaseFrame);
+  resetIdleUI('READY TO SOLVE', '長押しでスタート準備');
+}
 $('timer').addEventListener('pointerdown', event => {
   if (event.pointerType === 'mouse' && event.button !== 0) return;
   if (!event.isPrimary) {
@@ -218,11 +231,24 @@ $('timer').addEventListener('pointerdown', event => {
     if (machine.state === 'inspection') { event.preventDefault(); pressStart(); }
     return;
   }
+  pressPoint = { x: event.clientX, y: event.clientY };
   event.preventDefault();
   pressStart();
 });
-$('timer').addEventListener('pointerup', event => { if (event.isPrimary) pressEnd(); });
-$('timer').addEventListener('pointercancel', () => { cancelInspection(); });
+$('timer').addEventListener('pointermove', event => {
+  if (!event.isPrimary || !pressPoint || machine.state !== 'holding') return;
+  const dx = event.clientX - pressPoint.x;
+  const dy = event.clientY - pressPoint.y;
+  if (Math.hypot(dx, dy) > MOVE_CANCEL_PX) cancelPendingHold();
+});
+$('timer').addEventListener('pointerup', event => { if (event.isPrimary) { pressPoint = null; pressEnd(); } });
+$('timer').addEventListener('pointercancel', () => {
+  // ブラウザがスクロールを引き継いだ場合。長押し待ちなら取り消し、
+  // インスペクション中なら従来どおりキャンセルする。
+  if (machine.state === 'holding') { cancelPendingHold(); return; }
+  pressPoint = null;
+  cancelInspection();
+});
 $('timer').addEventListener('contextmenu', event => event.preventDefault());
 $('cancel-inspection').addEventListener('click', () => cancelInspection());
 document.addEventListener('keydown', event => {
