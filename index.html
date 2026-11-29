@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#101916">
   <title>CUBE / ルービックキューブタイマー</title>
-  <link rel="stylesheet" href="style.css?v=20261128-1">
-  <script type="module" src="app.js?v=20261128-1"></script>
+  <link rel="stylesheet" href="style.css?v=20261129-1">
+  <script type="module" src="app.js?v=20261129-1"></script>
 </head>
 <body>
   <main>
@@ -48,6 +48,10 @@
       <ol id="records"></ol>
       <div id="empty" class="empty"><span>◷</span><h3 id="empty-title">最初の記録をつくろう</h3><p id="empty-text">タイマーをタップすると、ここに記録が残ります。</p></div>
       <p class="storage-note" id="storage-note">記録はこのブラウザに自動保存されます。</p>
+      <div class="data-actions">
+        <button id="export-backup" type="button">記録をファイルに書き出す</button>
+        <button id="undo-delete" type="button" hidden>削除を元に戻す（<span id="undo-count">0</span>件）</button>
+      </div>
     </section>
     <footer><span>CUBE TIMER</span><p>Ao5 は直近5回の最速・最遅を除いた3回の平均です。</p></footer>
   </main>
