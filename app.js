@@ -2,6 +2,8 @@ import { ao5, formatTime } from './timer.js';
 import { generateScramble } from './scramble.js?v=20261123-1';
 import { InspectionTimer } from './inspection.js?v=20261123-2';
 import { keyForMode, loadRecords, saveRecords, loadMode, saveMode } from './recordStore.js?v=20261123-3';
+import { buildBackup } from './backup.js?v=20261129-1';
+import { loadUndoStack, saveUndoStack, pushUndo, restoreRecord } from './undo.js?v=20261129-1';
 const $ = id => document.getElementById(id);
 // 通常ソルブは従来キー（移行なし）、クロス練習は別キーで完全分離
 let mode = loadMode(localStorage);
@@ -10,6 +12,7 @@ const store = {
   cross: loadRecords(localStorage, keyForMode('cross')),
 };
 let records = store[mode];
+let undoStack = loadUndoStack(localStorage);
 let running = false, started = 0, frame, phaseFrame, storageOK = true;
 const machine = new InspectionTimer();
 try { localStorage.getItem(keyForMode('solve')); } catch { storageOK = false; }
@@ -88,6 +91,8 @@ function render() {
   $('count').innerHTML = `${records.length}<em>回</em>`;
   $('clear').disabled = !records.length || running;
   $('storage-note').textContent = storageOK ? '記録はこのブラウザに自動保存されます。' : '保存できませんでした。記録は画面を閉じると失われる場合があります。';
+  $('undo-delete').hidden = undoStack.length === 0;
+  $('undo-count').textContent = undoStack.length;
   renderCalendar();
   const day = dayRecords();
   const sel = keyToDate(selected);
@@ -108,7 +113,7 @@ function render() {
     info.append(number, date);
     const time = document.createElement('span'); time.className = 'record-time'; time.textContent = formatTime(r.ms);
     const remove = document.createElement('button'); remove.className = 'delete'; remove.textContent = '×'; remove.type = 'button'; remove.disabled = running; remove.setAttribute('aria-label', `記録${day.length - index}を削除`);
-    remove.addEventListener('click', () => { records = records.filter(item => item.id !== r.id); save(); });
+    remove.addEventListener('click', () => requestDelete(r));
     li.append(info, time, remove); return li;
   }));
 }
@@ -268,7 +273,43 @@ document.addEventListener('keyup', event => {
   event.preventDefault();
   pressEnd();
 });
-$('clear').addEventListener('click', () => { if (confirm('すべての記録を削除しますか？ この操作は取り消せません。')) { records = []; save(); display(0); } });
+// --- 削除の確認と復旧（直近3件まで） ---
+function requestDelete(record) {
+  if (!confirm(`${formatTime(record.ms)} の記録を削除しますか？`)) return;
+  undoStack = pushUndo(undoStack, { mode, record });
+  saveUndoStack(localStorage, undoStack);
+  records = records.filter(item => item.id !== record.id);
+  store[mode] = records;
+  save();
+}
+function undoDelete() {
+  const entry = undoStack[undoStack.length - 1];
+  if (!entry) return;
+  undoStack = undoStack.slice(0, -1);
+  saveUndoStack(localStorage, undoStack);
+  store[entry.mode] = restoreRecord(store[entry.mode], entry.record);
+  saveRecords(localStorage, keyForMode(entry.mode), store[entry.mode]);
+  if (entry.mode === mode) records = store[mode];
+  render();
+  $('announcement').textContent = '削除した記録を復旧しました。';
+}
+$('undo-delete').addEventListener('click', undoDelete);
+
+// --- 記録のファイル書き出し（管理アプリ cube-records への受け渡し用） ---
+$('export-backup').addEventListener('click', () => {
+  const backup = buildBackup(store.solve, store.cross);
+  const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `cube-timer-backup-${dateKey(new Date()).replaceAll('-', '')}.json`;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+});
+
+$('clear').addEventListener('click', () => { if (confirm('すべての記録を削除しますか？ この操作は取り消せません。')) { records = []; store[mode] = records; save(); display(0); } });
 $('cal-prev').addEventListener('click', () => { viewMonth--; if (viewMonth < 0) { viewMonth = 11; viewYear--; } render(); });
 $('cal-next').addEventListener('click', () => { viewMonth++; if (viewMonth > 11) { viewMonth = 0; viewYear++; } render(); });
 newScramble();
