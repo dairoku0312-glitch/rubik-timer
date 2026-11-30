@@ -2,7 +2,7 @@ import { ao5, formatTime } from './timer.js';
 import { generateScramble } from './scramble.js?v=20261123-1';
 import { InspectionTimer } from './inspection.js?v=20261130-1';
 import { keyForMode, loadRecords, saveRecords, loadMode, saveMode } from './recordStore.js?v=20261123-3';
-import { buildBackup } from './backup.js?v=20261129-1';
+import { buildBackup, mergeBackup } from './backup.js?v=20261201-1';
 import { loadUndoStack, saveUndoStack, pushUndo, restoreRecord } from './undo.js?v=20261129-1';
 const $ = id => document.getElementById(id);
 // 通常ソルブは従来キー（移行なし）、クロス練習は別キーで完全分離
@@ -148,6 +148,7 @@ function setPhaseUI() {
   const modeLocked = s !== 'idle';
   $('mode-solve').disabled = modeLocked;
   $('mode-cross').disabled = modeLocked;
+  if ($('import-backup')) $('import-backup').disabled = modeLocked;
 }
 function resetIdleUI(status, hint) {
   running = false; setPhaseUI();
@@ -327,6 +328,37 @@ $('export-backup').addEventListener('click', () => {
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 });
+
+const importButton = $('import-backup');
+const importFile = $('import-file');
+if (importButton && importFile) {
+  importButton.addEventListener('click', () => {
+    if (machine.state === 'idle') importFile.click();
+  });
+  importFile.addEventListener('change', async () => {
+    const file = importFile.files[0];
+    importFile.value = '';
+    if (!file) return;
+    try {
+      const backup = JSON.parse(await file.text());
+      if (machine.state !== 'idle') throw new Error('計測終了後に再度お試しください。');
+      const {merged, added} = mergeBackup(store, backup);
+      if (!added.solve && !added.cross) { alert('追加する新しい記録はありません。'); return; }
+      if (!confirm('通常ソルブ ' + added.solve + '件、クロス練習 ' + added.cross + '件を追加しますか？')) return;
+      // Keep current records intact; report storage failures explicitly.
+      const solveOK = saveRecords(localStorage, keyForMode('solve'), merged.solve);
+      const crossOK = saveRecords(localStorage, keyForMode('cross'), merged.cross);
+      store.solve = merged.solve;
+      store.cross = merged.cross;
+      records = store[mode];
+      storageOK = solveOK && crossOK;
+      render();
+      alert(storageOK ? '記録を復元しました。' : '画面には復元しましたが、保存に失敗しました。元のJSONを保管してください。');
+    } catch (error) {
+      alert('読み込みできませんでした。' + error.message);
+    }
+  });
+}
 
 $('clear').addEventListener('click', () => { if (confirm('すべての記録を削除しますか？ この操作は取り消せません。')) { records = []; store[mode] = records; save(); display(0); } });
 $('cal-prev').addEventListener('click', () => { viewMonth--; if (viewMonth < 0) { viewMonth = 11; viewYear--; } render(); });
