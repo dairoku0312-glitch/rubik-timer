@@ -1,6 +1,6 @@
 import { ao5, formatTime } from './timer.js';
 import { generateScramble } from './scramble.js?v=20261123-1';
-import { InspectionTimer } from './inspection.js?v=20261123-2';
+import { InspectionTimer } from './inspection.js?v=20261130-1';
 import { keyForMode, loadRecords, saveRecords, loadMode, saveMode } from './recordStore.js?v=20261123-3';
 import { buildBackup } from './backup.js?v=20261129-1';
 import { loadUndoStack, saveUndoStack, pushUndo, restoreRecord } from './undo.js?v=20261129-1';
@@ -138,10 +138,12 @@ $('scramble-next').addEventListener('click', () => { newScramble(); });
 // --- 長押し＋インスペクション（状態遷移は inspection.js） ---
 function setPhaseUI() {
   const s = machine.state;
+  const inInspection = s === 'inspection' || s === 'inspection-holding' || s === 'inspection-ready';
   document.body.classList.toggle('holding', s === 'holding');
-  document.body.classList.toggle('inspecting', s === 'inspection');
+  document.body.classList.toggle('inspecting', inInspection);
+  document.body.classList.toggle('ready', s === 'inspection-ready');
   document.body.classList.toggle('running', s === 'running');
-  $('cancel-inspection').hidden = s !== 'inspection';
+  $('cancel-inspection').hidden = !inInspection;
   $('timer').setAttribute('aria-label', s === 'running' ? 'タップして計測停止' : '長押しで計測準備');
   const modeLocked = s !== 'idle';
   $('mode-solve').disabled = modeLocked;
@@ -157,15 +159,21 @@ function phaseTick() {
   const event = machine.tick(now);
   if (event === 'inspection-start') {
     $('status').innerHTML = '<i></i> INSPECTION';
-    $('hint').textContent = 'タップでスタート（15秒経つと自動スタート）';
-    $('announcement').textContent = 'インスペクション開始。タップで計測が始まり、15秒経過すると自動で始まります。';
+    $('hint').textContent = '長押しして、離したらスタート（15秒経つと自動スタート）';
+    $('announcement').textContent = 'インスペクション開始。長押しして離すと計測が始まり、15秒経過すると自動で始まります。';
     setPhaseUI();
   }
-  if (machine.state === 'inspection') {
+  if (event === 'inspection-ready') {
+    $('status').innerHTML = '<i></i> READY';
+    $('hint').textContent = '離してスタート';
+    $('announcement').textContent = '準備完了。離すと計測が始まります。';
+    setPhaseUI();
+  }
+  if (machine.state === 'inspection' || machine.state === 'inspection-holding' || machine.state === 'inspection-ready') {
     $('time').textContent = Math.ceil(machine.inspectionRemainingMs(now) / 1000);
   }
   if (event === 'auto-start') { beginSolve(); return; }
-  if (machine.state === 'holding' || machine.state === 'inspection') {
+  if (machine.state === 'holding' || machine.state === 'inspection' || machine.state === 'inspection-holding' || machine.state === 'inspection-ready') {
     phaseFrame = requestAnimationFrame(phaseTick);
   }
 }
@@ -191,11 +199,22 @@ function pressStart() {
     $('hint').textContent = 'そのまま長押し…';
     setPhaseUI(); ensurePhaseLoop();
   }
+  if (event === 'inspection-holding') {
+    $('status').innerHTML = '<i></i> KEEP HOLDING';
+    $('hint').textContent = 'そのまま長押し…（緑になったら離してスタート）';
+    setPhaseUI(); ensurePhaseLoop();
+  }
 }
 function pressEnd() {
   const event = machine.release(performance.now());
   if (event === 'solve-start') beginSolve();
   else if (event === 'hold-cancelled') resetIdleUI('READY TO SOLVE', '長押しでスタート準備');
+  else if (event === 'inspection-hold-aborted') {
+    // 準備未完了で離した: インスペクション継続。表示だけ戻す
+    setPhaseUI();
+    $('status').innerHTML = '<i></i> INSPECTION';
+    $('hint').textContent = '長押しして、離したらスタート（15秒経つと自動スタート）';
+  }
 }
 function cancelInspection() {
   if (!machine.cancel()) return;
@@ -232,7 +251,7 @@ function cancelPendingHold() {
 $('timer').addEventListener('pointerdown', event => {
   if (event.pointerType === 'mouse' && event.button !== 0) return;
   if (!event.isPrimary) {
-    // インスペクション中の別の指のタップも「再度タップ」として開始する
+    // インスペクション中の別の指の押下もスタート用の長押しとして扱う
     if (machine.state === 'inspection') { event.preventDefault(); pressStart(); }
     return;
   }
